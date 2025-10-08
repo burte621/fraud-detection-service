@@ -24,21 +24,20 @@ public class FraudDetectionService {
         FraudSettings rules = fraudSettingsService.getCurrentSettings();
         FraudCheckResult result = new FraudCheckResult();
 
-        System.out.println("🔍 Checking fraud rules for transaction: $" + transaction.getAmount());
-        System.out.println("📋 Active rules: Amount Threshold=$" + rules.getFlaggedTransactionAmount() +
+        System.out.println("🔍 Checking fraud rules for transaction: ETB" + transaction.getAmount());
+        System.out.println("📋 Active rules: Amount Threshold=ETB" + rules.getFlaggedTransactionAmount() +
                 ", TPM=" + rules.getTransactionsPerMinute() +
                 ", Device Limit=" + rules.getAllowedTransactionsPerDevice() +
                 ", Deviation=" + rules.getThresholdDeviation());
-
-        // 🎯 RULE 1: Amount Threshold Check
+// 🎯 RULE 1: Amount Threshold Check
         if (transaction.getAmount().doubleValue() > rules.getFlaggedTransactionAmount()) {
             result.setSuspicious(true);
-            result.addReason("🚨 Transaction amount $" + transaction.getAmount() +
-                    " exceeds threshold $" + rules.getFlaggedTransactionAmount());
+            result.addReason("🚨 Transaction amount " + transaction.getAmount() + " ETB" +
+                    " exceeds threshold " + rules.getFlaggedTransactionAmount() + " ETB");
             System.out.println("🚨 Rule 1 Triggered: Amount threshold exceeded");
         }
 
-        // 🎯 RULE 2: Transactions Per Minute Check
+// 🎯 RULE 2: Transactions Per Minute Check
         int recentTransactions = transactionRepository
                 .countTransactionsSince(transaction.getUserId(), LocalDateTime.now().minusMinutes(1));
         if (recentTransactions >= rules.getTransactionsPerMinute()) {
@@ -48,7 +47,7 @@ public class FraudDetectionService {
             System.out.println("⚡ Rule 2 Triggered: TPM limit exceeded");
         }
 
-        // 🎯 RULE 3: Device Transaction Limit Check
+// 🎯 RULE 3: Device Transaction Limit Check
         int deviceTransactions = transactionRepository
                 .countTransactionsByDevice(transaction.getDeviceId());
         if (deviceTransactions >= rules.getAllowedTransactionsPerDevice()) {
@@ -58,18 +57,19 @@ public class FraudDetectionService {
             System.out.println("📱 Rule 3 Triggered: Device limit exceeded");
         }
 
-        // 🎯 RULE 4: Statistical Deviation Check
+// 🎯 RULE 4: Statistical Deviation Check
         double userAvg = transactionRepository.getUserAverageTransaction(transaction.getUserId());
         if (userAvg > 0) { // Only check if user has transaction history
             double deviation = Math.abs(transaction.getAmount().doubleValue() - userAvg) / userAvg;
             if (deviation > rules.getThresholdDeviation()) {
                 result.setSuspicious(true);
                 result.addReason("📊 Transaction deviates " + String.format("%.1f", deviation * 100) +
-                        "% from user's average $" + String.format("%.2f", userAvg) +
+                        "% from user's average " + String.format("%.2f", userAvg) + " ETB" +
                         " (threshold: " + (rules.getThresholdDeviation() * 100) + "%)");
                 System.out.println("📊 Rule 4 Triggered: Statistical deviation detected");
             }
         }
+
 
         // ✅ Determine transaction status
         if (result.isSuspicious()) {
