@@ -1,11 +1,12 @@
 package kispay.Fraud_Detection_Service.Service;
 
 import kispay.Fraud_Detection_Service.FraudSettingsDTO.FraudSettings;
-import kispay.Fraud_Detection_Service.FraudSettingsDTO.TransactionRequest;
 import kispay.Fraud_Detection_Service.FraudSettingsDTO.FraudCheckResult;
+import kispay.Fraud_Detection_Service.FraudSettingsDTO.TransactionRequest;
 import kispay.Fraud_Detection_Service.FraudSettingsEntity.TransactionEntity;
 import kispay.Fraud_Detection_Service.FraudSettingsRepository.TransactionRepository;
 import org.springframework.stereotype.Service;
+
 import java.time.LocalDateTime;
 
 @Service
@@ -13,11 +14,16 @@ public class FraudDetectionService {
 
     private final FraudSettingsService fraudSettingsService;
     private final TransactionRepository transactionRepository;
+    private final TransactionProducer transactionProducer;
 
-    public FraudDetectionService(FraudSettingsService fraudSettingsService,
-                                 TransactionRepository transactionRepository) {
+    public FraudDetectionService(
+            FraudSettingsService fraudSettingsService,
+            TransactionRepository transactionRepository,
+            TransactionProducer transactionProducer
+    ) {
         this.fraudSettingsService = fraudSettingsService;
         this.transactionRepository = transactionRepository;
+        this.transactionProducer = transactionProducer;
     }
 
     public FraudCheckResult checkForFraud(TransactionRequest transaction) {
@@ -29,57 +35,48 @@ public class FraudDetectionService {
                 ", TPM=" + rules.getTransactionsPerMinute() +
                 ", Device Limit=" + rules.getAllowedTransactionsPerDevice() +
                 ", Deviation=" + rules.getThresholdDeviation());
-// 🎯 RULE 1: Amount Threshold Check
+
+        // 🎯 RULE 1: Amount Threshold Check
         if (transaction.getAmount().doubleValue() > rules.getFlaggedTransactionAmount()) {
             result.setSuspicious(true);
-            result.addReason("🚨 Transaction amount " + transaction.getAmount() + " ETB" +
-                    " exceeds threshold " + rules.getFlaggedTransactionAmount() + " ETB");
-            System.out.println("🚨 Rule 1 Triggered: Amount threshold exceeded");
+            result.addReason("🚨 Transaction amount " + transaction.getAmount() + " ETB exceeds threshold " + rules.getFlaggedTransactionAmount());
         }
 
-// 🎯 RULE 2: Transactions Per Minute Check
-        int recentTransactions = transactionRepository
-                .countTransactionsSince(transaction.getUserId(), LocalDateTime.now().minusMinutes(1));
+        // 🎯 RULE 2: Transactions Per Minute Check
+        int recentTransactions = transactionRepository.countTransactionsSince(transaction.getUserId(), LocalDateTime.now().minusMinutes(1));
         if (recentTransactions >= rules.getTransactionsPerMinute()) {
             result.setSuspicious(true);
-            result.addReason("⚡ User exceeded " + rules.getTransactionsPerMinute() +
-                    " transactions per minute limit (current: " + recentTransactions + ")");
-            System.out.println("⚡ Rule 2 Triggered: TPM limit exceeded");
+            result.addReason("⚡ User exceeded " + rules.getTransactionsPerMinute() + " transactions/min limit (current: " + recentTransactions + ")");
         }
 
-// 🎯 RULE 3: Device Transaction Limit Check
-        int deviceTransactions = transactionRepository
-                .countTransactionsByDevice(transaction.getDeviceId());
+        // 🎯 RULE 3: Device Transaction Limit Check
+        int deviceTransactions = transactionRepository.countTransactionsByDevice(transaction.getDeviceId());
         if (deviceTransactions >= rules.getAllowedTransactionsPerDevice()) {
             result.setSuspicious(true);
-            result.addReason("📱 Device exceeded " + rules.getAllowedTransactionsPerDevice() +
-                    " transactions limit (current: " + deviceTransactions + ")");
-            System.out.println("📱 Rule 3 Triggered: Device limit exceeded");
+            result.addReason("📱 Device exceeded " + rules.getAllowedTransactionsPerDevice() + " transactions limit (current: " + deviceTransactions + ")");
         }
 
-// 🎯 RULE 4: Statistical Deviation Check
+        // 🎯 RULE 4: Statistical Deviation Check
         double userAvg = transactionRepository.getUserAverageTransaction(transaction.getUserId());
-        if (userAvg > 0) { // Only check if user has transaction history
+        if (userAvg > 0) {
             double deviation = Math.abs(transaction.getAmount().doubleValue() - userAvg) / userAvg;
             if (deviation > rules.getThresholdDeviation()) {
                 result.setSuspicious(true);
-                result.addReason("📊 Transaction deviates " + String.format("%.1f", deviation * 100) +
-                        "% from user's average " + String.format("%.2f", userAvg) + " ETB" +
-                        " (threshold: " + (rules.getThresholdDeviation() * 100) + "%)");
-                System.out.println("📊 Rule 4 Triggered: Statistical deviation detected");
+                result.addReason("📊 Transaction deviates " + String.format("%.1f", deviation * 100) + "% from user's average " + String.format("%.2f", userAvg) + " ETB");
             }
         }
 
-
         // ✅ Determine transaction status
-        if (result.isSuspicious()) {
-            result.setTransactionStatus("REJECTED");
-        } else {
-            result.setTransactionStatus("APPROVED");
-        }
+        result.setTransactionStatus(result.isSuspicious() ? "REJECTED" : "APPROVED");
 
-        // 💾 Save the transaction
+        // 💾 Save to DB
         saveTransaction(transaction, result.isSuspicious());
+
+        // 📤 Send to Kafka
+        String transactionJson = "{\"userId\":" + transaction.getUserId() +
+                ",\"amount\":" + transaction.getAmount() +
+                ",\"deviceId\":\"" + transaction.getDeviceId() + "\"}";
+        transactionProducer.sendTransaction(transactionJson);
 
         System.out.println("✅ Fraud check completed: " + (result.isSuspicious() ? "SUSPICIOUS" : "CLEAN"));
         return result;
